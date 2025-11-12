@@ -1,36 +1,69 @@
 package com.example.exploreo.screens
 
-import androidx.compose.foundation.layout.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Logout
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.material3.ExperimentalMaterial3Api
+import coil.compose.AsyncImage
+import com.example.exploreo.R
 import com.google.accompanist.permissions.ExperimentalPermissionsApi
-import com.google.accompanist.permissions.rememberPermissionState
 import com.google.accompanist.permissions.isGranted
+import com.google.accompanist.permissions.rememberPermissionState
 import com.google.accompanist.permissions.shouldShowRationale
-import android.Manifest
+import com.google.android.gms.maps.model.CameraPosition
+import com.google.android.gms.maps.model.LatLng
+import com.google.firebase.auth.FirebaseAuth
 import com.google.maps.android.compose.GoogleMap
 import com.google.maps.android.compose.MapProperties
 import com.google.maps.android.compose.MapUiSettings
 import com.google.maps.android.compose.Marker
 import com.google.maps.android.compose.MarkerState
 import com.google.maps.android.compose.rememberCameraPositionState
-import com.google.android.gms.maps.model.CameraPosition
-import com.google.android.gms.maps.model.LatLng
-import androidx.compose.ui.platform.LocalContext
-import android.content.Intent
-import android.net.Uri
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Logout
-import com.google.firebase.auth.FirebaseAuth
-import coil.compose.AsyncImage
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.ui.graphics.Color
+import java.util.Locale
 
 // Home screen with the map tab and a settings shortcut in the top app bar
 @OptIn(ExperimentalMaterial3Api::class)
@@ -38,9 +71,17 @@ import androidx.compose.ui.graphics.Color
 fun HomeScreen(onOpenSettings: () -> Unit, mapType: String, trafficEnabled: Boolean) {
     Scaffold(
         topBar = {
-            TopAppBar(title = { Text("Exploreo") }, actions = {
-                IconButton(onClick = onOpenSettings) { Icon(Icons.Filled.Settings, contentDescription = "Settings") }
-            })
+            TopAppBar(
+                title = { Text(stringResource(id = R.string.app_name)) },
+                actions = {
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(
+                            Icons.Filled.Settings,
+                            contentDescription = stringResource(id = R.string.settings_title)
+                        )
+                    }
+                }
+            )
         }
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
@@ -66,31 +107,44 @@ fun SettingsScreen(
     onImageQualityChange: (String) -> Unit,
     onLogout: () -> Unit,
 ) {
-    // Local UI state mirrors current persisted settings
-    var selectedLanguage by remember { mutableStateOf(language) }
+    var selectedLanguage by remember(language) { mutableStateOf(language.lowercase(Locale.ROOT)) }
     var showAccount by remember { mutableStateOf(false) }
-    var selectedMapType by remember { mutableStateOf(mapType) }
-    var selectedImageQuality by remember { mutableStateOf(imageQuality) }
+    var selectedMapType by remember(mapType) { mutableStateOf(mapType) }
+    var selectedImageQuality by remember(imageQuality) { mutableStateOf(imageQuality) }
+    val languageOptions = listOf(
+        "en" to stringResource(id = R.string.language_en),
+        "af" to stringResource(id = R.string.language_af),
+        "zu" to stringResource(id = R.string.language_zu)
+    )
     Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Text("Settings", style = MaterialTheme.typography.headlineMedium)
+        Text(stringResource(id = R.string.settings_title), style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(16.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Dark Mode", modifier = Modifier.weight(1f))
+            Text(stringResource(id = R.string.settings_dark_mode), modifier = Modifier.weight(1f))
             Switch(checked = darkMode, onCheckedChange = onToggleDark)
         }
         Spacer(Modifier.height(12.dp))
-        Text("Language", style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(id = R.string.settings_language), style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(8.dp))
-        PressAwareAssistChip(onClick = { selectedLanguage = "English"; onLanguageChange("English") }) { Text("English") }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            languageOptions.forEach { (code, label) ->
+                PressAwareAssistChip(
+                    selected = selectedLanguage == code,
+                    onClick = {
+                        selectedLanguage = code
+                        onLanguageChange(code)
+                    }
+                ) { Text(label) }
+            }
+        }
         Spacer(Modifier.height(24.dp))
-        Text("Map", style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(id = R.string.settings_map), style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(8.dp))
-        // Map type selection stays highlighted for the selected option
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(
                 selected = selectedMapType == "Normal",
                 onClick = { selectedMapType = "Normal"; onMapTypeChange("Normal") },
-                label = { Text("Normal") },
+                label = { Text(stringResource(id = R.string.settings_map_normal)) },
                 colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                     selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
@@ -99,7 +153,7 @@ fun SettingsScreen(
             FilterChip(
                 selected = selectedMapType == "Satellite",
                 onClick = { selectedMapType = "Satellite"; onMapTypeChange("Satellite") },
-                label = { Text("Satellite") },
+                label = { Text(stringResource(id = R.string.settings_map_satellite)) },
                 colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                     selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
@@ -108,7 +162,7 @@ fun SettingsScreen(
             FilterChip(
                 selected = selectedMapType == "Terrain",
                 onClick = { selectedMapType = "Terrain"; onMapTypeChange("Terrain") },
-                label = { Text("Terrain") },
+                label = { Text(stringResource(id = R.string.settings_map_terrain)) },
                 colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                     selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
@@ -117,37 +171,54 @@ fun SettingsScreen(
         }
         Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Show traffic", modifier = Modifier.weight(1f))
+            Text(stringResource(id = R.string.settings_map_traffic), modifier = Modifier.weight(1f))
             Switch(checked = trafficEnabled, onCheckedChange = onToggleTraffic)
         }
         Spacer(Modifier.height(24.dp))
-        Text("Images", style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(id = R.string.settings_images), style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PressAwareAssistChip(onClick = { selectedImageQuality = "High"; onImageQualityChange("High") }) { Text("High quality") }
-            PressAwareAssistChip(onClick = { selectedImageQuality = "Standard"; onImageQualityChange("Standard") }) { Text("Standard") }
+            PressAwareAssistChip(
+                selected = selectedImageQuality == "High",
+                onClick = { selectedImageQuality = "High"; onImageQualityChange("High") }
+            ) { Text(stringResource(id = R.string.settings_images_high)) }
+            PressAwareAssistChip(
+                selected = selectedImageQuality == "Standard",
+                onClick = { selectedImageQuality = "Standard"; onImageQualityChange("Standard") }
+            ) { Text(stringResource(id = R.string.settings_images_standard)) }
         }
         Spacer(Modifier.height(24.dp))
-        Text("Account", style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(id = R.string.settings_account), style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(8.dp))
-        PressAwareButton(onClick = { showAccount = true }) { Text("View account details") }
+        PressAwareButton(onClick = { showAccount = true }) { Text(stringResource(id = R.string.settings_view_account)) }
         Spacer(Modifier.height(24.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onClick = onBack) { Text("Back") }
-            PressAwareButton(onClick = onLogout) { Icon(Icons.Filled.Logout, contentDescription = null); Spacer(Modifier.width(8.dp)); Text("Logout") }
+            Button(onClick = onBack) { Text(stringResource(id = R.string.common_back)) }
+            PressAwareButton(onClick = onLogout) {
+                Icon(Icons.Filled.Logout, contentDescription = stringResource(id = R.string.settings_logout))
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(id = R.string.settings_logout))
+            }
         }
         if (showAccount) {
             val user = FirebaseAuth.getInstance().currentUser
-            val display = user?.displayName?.takeIf { !it.isNullOrBlank() } ?: (user?.email?.substringBefore('@')?.replace('.', ' ')?.replace('_', ' ')?.replace('-', ' ')?.split(' ')?.joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } } ?: "Unknown")
-            val email = user?.email ?: "Unknown"
+            val unknown = stringResource(id = R.string.common_unknown)
+            val display = user?.displayName?.takeIf { !it.isNullOrBlank() } ?: (user?.email?.substringBefore('@')
+                ?.replace('.', ' ')?.replace('_', ' ')?.replace('-', ' ')
+                ?.split(' ')?.joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } } ?: unknown)
+            val email = user?.email ?: unknown
             AlertDialog(
                 onDismissRequest = { showAccount = false },
-                confirmButton = { TextButton(onClick = { showAccount = false }) { Text("Close") } },
-                title = { Text("Account details") },
+                confirmButton = {
+                    TextButton(onClick = { showAccount = false }) {
+                        Text(stringResource(id = R.string.common_close))
+                    }
+                },
+                title = { Text(stringResource(id = R.string.settings_account_details)) },
                 text = {
                     Column(Modifier.fillMaxWidth()) {
-                        Text("Name: ${display}")
-                        Text("Email: ${email}")
+                        Text(stringResource(id = R.string.settings_account_name, display))
+                        Text(stringResource(id = R.string.settings_account_email, email))
                     }
                 }
             )
@@ -191,14 +262,32 @@ private fun PressAwareButton(onClick: () -> Unit, content: @Composable RowScope.
 }
 
 @Composable
-private fun PressAwareAssistChip(onClick: () -> Unit, label: @Composable () -> Unit) {
+private fun PressAwareAssistChip(
+    selected: Boolean,
+    onClick: () -> Unit,
+    label: @Composable () -> Unit,
+) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val colors = AssistChipDefaults.assistChipColors(
-        containerColor = if (pressed) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-        labelColor = if (pressed) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+    val containerColor = when {
+        selected -> MaterialTheme.colorScheme.primaryContainer
+        pressed -> MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+        else -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val labelColor = when {
+        selected -> MaterialTheme.colorScheme.onPrimaryContainer
+        pressed -> MaterialTheme.colorScheme.onPrimaryContainer
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    AssistChip(
+        onClick = onClick,
+        label = label,
+        interactionSource = interaction,
+        colors = AssistChipDefaults.assistChipColors(
+            containerColor = containerColor,
+            labelColor = labelColor
+        )
     )
-    AssistChip(onClick = onClick, label = label, interactionSource = interaction, colors = colors)
 }
 
 // Small helper that handles location permission, then shows the Google Map
@@ -277,9 +366,9 @@ private fun MapWithPermission(mapType: String, trafficEnabled: Boolean) {
                             val uri = Uri.parse("google.navigation:q=${pos.latitude},${pos.longitude}(${Uri.encode(title)})")
                             val intent = Intent(Intent.ACTION_VIEW, uri).apply { setPackage("com.google.android.apps.maps") }
                             context.startActivity(intent)
-                        }) { Text("Navigate") }
+                        }) { Text(stringResource(id = R.string.common_navigate)) }
                     },
-                    dismissButton = { TextButton(onClick = { selected = null }) { Text("Close") } },
+                    dismissButton = { TextButton(onClick = { selected = null }) { Text(stringResource(id = R.string.common_close)) } },
                     title = { Text(title) },
                     text = {
                         Column {
@@ -290,7 +379,10 @@ private fun MapWithPermission(mapType: String, trafficEnabled: Boolean) {
                                 AsyncImage(model = photoUrl, contentDescription = null, modifier = Modifier.fillMaxWidth().height(160.dp))
                             }
                             Spacer(Modifier.height(8.dp))
-                            Text("A must-see destination. Tap Navigate to get directions.", style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                stringResource(id = R.string.map_marker_description),
+                                style = MaterialTheme.typography.bodySmall
+                            )
                         }
                     }
                 )
@@ -298,9 +390,9 @@ private fun MapWithPermission(mapType: String, trafficEnabled: Boolean) {
         }
     } else {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("Location permission needed to show nearby spots")
+            Text(stringResource(id = R.string.map_permission_needed))
             if (locationPermission.status.shouldShowRationale) {
-                Text("Please grant permission in Settings")
+                Text(stringResource(id = R.string.map_permission_rationale))
             }
         }
     }

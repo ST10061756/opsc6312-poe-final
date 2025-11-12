@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -24,7 +26,9 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Delete
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -35,18 +39,32 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.Image
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.navigation.NavType
 import androidx.compose.ui.Alignment
 import androidx.navigation.navArgument
 import androidx.compose.ui.graphics.Color
+import com.example.exploreo.R
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import com.example.exploreo.notifications.NotificationPermissionEffect
+import com.google.firebase.messaging.FirebaseMessaging
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.compose.material3.Checkbox
+import androidx.compose.ui.text.style.TextDecoration
+import java.text.NumberFormat
+import java.util.Locale
+import kotlinx.coroutines.tasks.await
 
 private object Tabs {
     const val MAP = "tab_map"
     const val EXPLORE = "tab_explore"
     const val BOOKMARKS = "tab_bookmarks"
     const val PLANNER = "tab_planner"
+    const val JOURNAL = "tab_journal"
     const val SETTINGS = "tab_settings"
 }
 
@@ -66,11 +84,21 @@ fun HomeNavShell(
     onImageQualityChange: (String) -> Unit,
 ) {
     val navController = rememberNavController()
+    NotificationPermissionEffect()
+    LaunchedEffect(Unit) {
+        FirebaseMessaging.getInstance().subscribeToTopic("travel-deals")
+        FirebaseMessaging.getInstance().subscribeToTopic("safety-updates")
+        runCatching {
+            val token = FirebaseMessaging.getInstance().token.await()
+            com.example.exploreo.data.FirestoreRepository().saveFcmToken(token)
+        }
+    }
     val items = listOf(
         Triple(Tabs.MAP, Icons.Filled.Map, "Map"),
         Triple(Tabs.EXPLORE, Icons.Filled.Explore, "Explore"),
         Triple(Tabs.BOOKMARKS, Icons.Filled.Bookmark, "Bookmarks"),
         Triple(Tabs.PLANNER, Icons.Filled.PlaylistAdd, "Planner"),
+        Triple(Tabs.JOURNAL, Icons.Filled.Edit, "Journal"),
         Triple(Tabs.SETTINGS, Icons.Filled.Settings, "Settings"),
     )
     Scaffold(
@@ -101,12 +129,18 @@ fun HomeNavShell(
             modifier = Modifier.padding(padding)
         ) {
             composable(Tabs.MAP) { HomeScreen(onOpenSettings = { navController.navigate(Tabs.SETTINGS) }, mapType = mapType, trafficEnabled = trafficEnabled) }
-            composable(Tabs.EXPLORE) { ExploreScreen(imageQuality = imageQuality) }
+            composable(Tabs.EXPLORE) { 
+                ExploreScreen(
+                    imageQuality = imageQuality,
+                    onInsightClick = { insight -> navController.navigate("insight/${insight.id}") }
+                ) 
+            }
             composable(Tabs.BOOKMARKS) { BookmarksScreen(imageQuality = imageQuality, onOpen = { b -> navController.navigate("bookmark/${b.id}") }) }
             composable(Tabs.PLANNER) { PlannerScreen(onOpenSaved = { navController.navigate("planner/saved") }) }
+            composable(Tabs.JOURNAL) { JournalScreen() }
             composable(Tabs.SETTINGS) {
                 SettingsScreen(
-                    onBack = { navController.navigate(Tabs.MAP) },
+                    onBack = { navController.popBackStack() },
                     darkMode = darkMode,
                     onToggleDark = onToggleDark,
                     language = language,
@@ -128,19 +162,306 @@ fun HomeNavShell(
                 val id = backStackEntry.arguments?.getString("id") ?: ""
                 BookmarkDetailScreen(id = id, onBack = { navController.popBackStack() }, imageQuality = imageQuality)
             }
+            composable(
+                route = "insight/{id}",
+                arguments = listOf(navArgument("id") { type = NavType.StringType })
+            ) { backStackEntry ->
+                val id = backStackEntry.arguments?.getString("id") ?: ""
+                InsightDetailScreen(id = id, onBack = { navController.popBackStack() })
+            }
         }
     }
+}
+
+@Composable
+private fun BudgetSummaryCard(
+    total: Double,
+    spent: Double,
+    expenses: List<com.example.exploreo.data.ExpenseItem>,
+    onSetTotal: (Double) -> Unit,
+    onLogExpense: (String, Double) -> Unit,
+    onReset: () -> Unit,
+    onRemoveExpense: (String) -> Unit,
+) {
+    val currency = remember { NumberFormat.getCurrencyInstance(Locale("en", "ZA")) }
+    val remaining = (total - spent).coerceAtLeast(0.0)
+    var showSetDialog by remember { mutableStateOf(false) }
+    var showLogDialog by remember { mutableStateOf(false) }
+
+    ElevatedCard {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(text = stringResource(id = R.string.planner_budget_title), style = MaterialTheme.typography.titleLarge)
+            if (total > 0.0) {
+                LinearProgressIndicator(
+                    progress = { (spent / total).toFloat().coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${stringResource(id = R.string.planner_budget_total_label)}: ${currency.format(total)}",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        text = "${stringResource(id = R.string.planner_budget_spent_label)}: ${currency.format(spent)}",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${stringResource(id = R.string.planner_budget_remaining)}: ${currency.format(remaining)}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (remaining <= 0.0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedButton(onClick = { showSetDialog = true }, modifier = Modifier.weight(1f)) {
+                    Text(stringResource(id = R.string.planner_budget_set_total))
+                }
+                Button(onClick = { showLogDialog = true }, modifier = Modifier.weight(1f)) {
+                    Text(stringResource(id = R.string.planner_budget_add_expense))
+                }
+            }
+            TextButton(onClick = onReset) {
+                Text(stringResource(id = R.string.planner_budget_reset))
+            }
+            Text(
+                text = stringResource(id = R.string.planner_budget_expenses_title),
+                style = MaterialTheme.typography.titleMedium
+            )
+            if (expenses.isEmpty()) {
+                Text(
+                    text = stringResource(id = R.string.planner_budget_no_expenses),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                expenses.take(4).forEach { expense ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(expense.description, style = MaterialTheme.typography.bodyMedium)
+                            Text(currency.format(expense.amount), style = MaterialTheme.typography.labelMedium)
+                        }
+                        IconButton(onClick = { onRemoveExpense(expense.id) }) {
+                            Icon(Icons.Filled.Delete, contentDescription = stringResource(id = R.string.journal_entry_delete))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showSetDialog) {
+        BudgetAmountDialog(
+            title = stringResource(id = R.string.planner_budget_dialog_set_title),
+            confirmLabel = stringResource(id = R.string.planner_budget_set_total),
+            onDismiss = { showSetDialog = false },
+            onConfirm = { amount ->
+                onSetTotal(amount)
+                showSetDialog = false
+            }
+        )
+    }
+    if (showLogDialog) {
+        ExpenseDialog(
+            onDismiss = { showLogDialog = false },
+            onConfirm = { description, amount ->
+                onLogExpense(description, amount)
+                showLogDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun PackingChecklistCard(
+    items: List<com.example.exploreo.data.PackingItem>,
+    onToggle: (String) -> Unit,
+    onAdd: (String) -> Unit,
+    onClearPacked: () -> Unit
+) {
+    var newItem by remember { mutableStateOf("") }
+    ElevatedCard {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = stringResource(id = R.string.planner_packing_title),
+                style = MaterialTheme.typography.titleLarge
+            )
+            if (items.isEmpty()) {
+                Text(
+                    text = stringResource(id = R.string.planner_packing_empty),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items.forEach { item ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Checkbox(checked = item.isPacked, onCheckedChange = { onToggle(item.id) })
+                            Text(
+                                text = item.name,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    textDecoration = if (item.isPacked) TextDecoration.LineThrough else TextDecoration.None
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = newItem,
+                    onValueChange = { newItem = it },
+                    label = { Text(stringResource(id = R.string.planner_packing_add_item)) },
+                    placeholder = { Text(stringResource(id = R.string.planner_packing_placeholder)) },
+                    modifier = Modifier.weight(1f)
+                )
+                Button(onClick = {
+                    if (newItem.isNotBlank()) {
+                        onAdd(newItem)
+                        newItem = ""
+                    }
+                }) {
+                    Text(stringResource(id = R.string.planner_packing_add_item))
+                }
+            }
+            TextButton(onClick = onClearPacked) {
+                Text(stringResource(id = R.string.planner_packing_clear))
+            }
+        }
+    }
+}
+
+@Composable
+private fun BudgetAmountDialog(
+    title: String,
+    confirmLabel: String,
+    onDismiss: () -> Unit,
+    onConfirm: (Double) -> Unit
+) {
+    var amountText by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(onClick = {
+                val value = amountText.toDoubleOrNull()
+                if (value != null) {
+                    onConfirm(value)
+                }
+            }) {
+                Text(confirmLabel)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(id = R.string.journal_entry_cancel)) }
+        },
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = amountText,
+                    onValueChange = { amountText = it },
+                    label = { Text(stringResource(id = R.string.planner_budget_amount_label)) },
+                    placeholder = { Text(stringResource(id = R.string.planner_budget_amount_hint)) },
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                    singleLine = true
+                )
+            }
+        }
+    )
+}
+
+@Composable
+private fun ExpenseDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (String, Double) -> Unit
+) {
+    var description by remember { mutableStateOf("") }
+    var amountText by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(onClick = {
+                val amount = amountText.toDoubleOrNull()
+                if (amount != null) {
+                    onConfirm(description, amount)
+                }
+            }) {
+                Text(stringResource(id = R.string.planner_budget_add_expense))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(id = R.string.journal_entry_cancel)) }
+        },
+        title = { Text(stringResource(id = R.string.planner_budget_dialog_log_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { description = it },
+                    label = { Text(stringResource(id = R.string.planner_budget_description_label)) },
+                    placeholder = { Text(stringResource(id = R.string.planner_budget_item_label)) },
+                    singleLine = true
+                )
+                OutlinedTextField(
+                    value = amountText,
+                    onValueChange = { amountText = it },
+                    label = { Text(stringResource(id = R.string.planner_budget_amount_label)) },
+                    placeholder = { Text(stringResource(id = R.string.planner_budget_amount_hint)) },
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                    singleLine = true
+                )
+            }
+        }
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 // Explore screen shows curated places by province and quick bookmarking
 @Composable
-fun ExploreScreen(imageQuality: String) {
+fun ExploreScreen(imageQuality: String, onInsightClick: ((com.example.exploreo.data.LocalInsight) -> Unit)? = null) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val pm = context.packageManager
     val ai = pm.getApplicationInfo(context.packageName, android.content.pm.PackageManager.GET_META_DATA)
     val googleKey = ai.metaData?.getString("com.google.android.geo.AIzaSyDus4_Qj5by0wfU6z4h2NkevI2QlKRWP2Y") ?: ""
     val scope = rememberCoroutineScope()
+    val insightsRepository = remember { com.example.exploreo.data.InsightsRepository(context) }
+    var insights by remember { mutableStateOf<List<com.example.exploreo.data.LocalInsight>>(emptyList()) }
+    var insightsLoading by remember { mutableStateOf(true) }
+    var insightsError by remember { mutableStateOf<String?>(null) }
+    var refreshKey by remember { mutableStateOf(0) }
+
+    LaunchedEffect(refreshKey) {
+        insightsLoading = true
+        val result = insightsRepository.fetchInsights()
+        result.onSuccess {
+            insights = it
+            insightsError = null
+        }.onFailure { error ->
+            insightsError = error.localizedMessage
+        }
+        insightsLoading = false
+    }
 
     // Simple model for attractions I render in a grid
     data class Attraction(val name: String, val coords: LatLng)
@@ -204,6 +525,41 @@ fun ExploreScreen(imageQuality: String) {
             .padding(16.dp)
     ) {
         SnackbarHost(hostState = snackbarHostState)
+        LocalInsightsSection(
+            loading = insightsLoading,
+            error = insightsError,
+            insights = insights,
+            onRetry = { refreshKey++ },
+            onOpen = { insight ->
+                if (onInsightClick != null) {
+                    onInsightClick(insight)
+                } else {
+                    // Fallback to browser if no navigation handler provided
+                    val url = insight.bookingUrl ?: "https://www.google.com/search?q=${Uri.encode(insight.title + " " + (insight.city ?: ""))}"
+                    runCatching {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                        context.startActivity(intent)
+                    }
+                }
+            },
+            onBookmark = { insight ->
+                scope.launch {
+                    val repo = com.example.exploreo.data.FirestoreRepository()
+                    repo.addBookmark(
+                        com.example.exploreo.data.Place(
+                            name = insight.title,
+                            lon = null,
+                            lat = null,
+                            country = "South Africa",
+                            city = insight.city,
+                            categories = insight.tags
+                        )
+                    )
+                    snackbarHostState.showSnackbar("Saved to bookmarks")
+                }
+            }
+        )
+        Spacer(Modifier.height(12.dp))
         Text("Explore South Africa by Province", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(12.dp))
 
@@ -284,6 +640,146 @@ fun ExploreScreen(imageQuality: String) {
                 }
             }
             Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun LocalInsightsSection(
+    loading: Boolean,
+    error: String?,
+    insights: List<com.example.exploreo.data.LocalInsight>,
+    onRetry: () -> Unit,
+    onOpen: (com.example.exploreo.data.LocalInsight) -> Unit,
+    onBookmark: (com.example.exploreo.data.LocalInsight) -> Unit,
+) {
+    val hasContent = insights.isNotEmpty()
+    if (!loading || hasContent) {
+        Text(
+            text = stringResource(id = R.string.explore_insights_title),
+            style = MaterialTheme.typography.titleLarge
+        )
+        Spacer(Modifier.height(8.dp))
+    }
+    if (loading && !hasContent) {
+        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(12.dp))
+    } else if (hasContent) {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            items(insights) { insight ->
+                LocalInsightCard(
+                    insight = insight,
+                    onOpen = { onOpen(insight) },
+                    onBookmark = { onBookmark(insight) }
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+    } else if (!loading && error == null) {
+        Text(
+            text = stringResource(id = R.string.explore_insights_empty),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(8.dp))
+    }
+    if (error != null && !hasContent) {
+        Text(
+            text = stringResource(id = R.string.explore_insights_error),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error
+        )
+        TextButton(onClick = onRetry) {
+            Text(text = stringResource(id = R.string.explore_insights_retry))
+        }
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun LocalInsightCard(
+    insight: com.example.exploreo.data.LocalInsight,
+    onOpen: () -> Unit,
+    onBookmark: () -> Unit
+) {
+    ElevatedCard(
+        modifier = Modifier
+            .width(280.dp),
+        shape = RoundedCornerShape(20.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (!insight.imageUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = insight.imageUrl,
+                    contentDescription = insight.title,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(140.dp)
+                        .clip(RoundedCornerShape(16.dp)),
+                    contentScale = ContentScale.Crop
+                )
+            }
+            Text(
+                text = insight.title,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            val meta = listOfNotNull(
+                insight.city,
+                insight.province,
+                insight.startDate
+            ).joinToString(" • ")
+            if (meta.isNotBlank()) {
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (!insight.summary.isNullOrBlank()) {
+                Text(
+                    text = insight.summary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (!insight.price.isNullOrBlank()) {
+                Text(
+                    text = insight.price,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            if (insight.tags.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    insight.tags.take(3).forEach { tag ->
+                        AssistChip(
+                            onClick = {},
+                            label = { Text(tag) },
+                            colors = AssistChipDefaults.assistChipColors(
+                                containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f),
+                                labelColor = MaterialTheme.colorScheme.primary
+                            )
+                        )
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onOpen,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(text = stringResource(id = R.string.explore_insights_view))
+                }
+                PressAwareButton(onClick = onBookmark) {
+                    Text(text = stringResource(id = R.string.explore_insights_save))
+                }
+            }
         }
     }
 }
@@ -407,13 +903,171 @@ fun BookmarkDetailScreen(id: String, onBack: () -> Unit, imageQuality: String) {
                         context.startActivity(intent)
                     }) { Text("Navigate") }
                     PressAwareButton(onClick = {
-                        scope.launch { repo.removeBookmark(b.id); onBack() }
+                        scope.launch { 
+                            repo.removeBookmark(b.id)
+                            onBack() 
+                        }
                     }) { Text("Remove") }
                     PressAwareButton(onClick = {
                         val shareText = "${b.placeName} (${b.lat}, ${b.lon})"
                         val sendIntent = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, shareText) }
                         context.startActivity(Intent.createChooser(sendIntent, "Share place"))
                     }) { Text("Share") }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun InsightDetailScreen(id: String, onBack: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val insightsRepository = remember { com.example.exploreo.data.InsightsRepository(context) }
+    var insight by remember { mutableStateOf<com.example.exploreo.data.LocalInsight?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { androidx.compose.material3.SnackbarHostState() }
+    
+    LaunchedEffect(id) {
+        loading = true
+        val result = insightsRepository.fetchInsights()
+        result.onSuccess { insights ->
+            insight = insights.find { it.id == id } ?: insights.firstOrNull()
+        }.onFailure { }
+        loading = false
+    }
+    
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(insight?.title ?: "Local Highlight") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                }
+            )
+        },
+        snackbarHost = { androidx.compose.material3.SnackbarHost(snackbarHostState) }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+        ) {
+            if (loading) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+            insight?.let { item ->
+                if (!item.imageUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = item.imageUrl,
+                        contentDescription = item.title,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(300.dp),
+                        contentScale = ContentScale.Crop
+                    )
+                }
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = item.title,
+                        style = MaterialTheme.typography.headlineMedium
+                    )
+                    val meta = listOfNotNull(
+                        item.city,
+                        item.province,
+                        item.startDate
+                    ).joinToString(" • ")
+                    if (meta.isNotBlank()) {
+                        Text(
+                            text = meta,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (!item.summary.isNullOrBlank()) {
+                        Text(
+                            text = item.summary,
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                    }
+                    if (!item.price.isNullOrBlank()) {
+                        Text(
+                            text = item.price,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    if (item.tags.isNotEmpty()) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            item.tags.forEach { tag ->
+                                AssistChip(
+                                    onClick = {},
+                                    label = { Text(tag) },
+                                    colors = AssistChipDefaults.assistChipColors(
+                                        containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f),
+                                        labelColor = MaterialTheme.colorScheme.primary
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (!item.bookingUrl.isNullOrBlank()) {
+                            Button(
+                                onClick = {
+                                    runCatching {
+                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(item.bookingUrl))
+                                        context.startActivity(intent)
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Book Now")
+                            }
+                        }
+                        PressAwareButton(
+                            onClick = {
+                                scope.launch {
+                                    val repo = com.example.exploreo.data.FirestoreRepository()
+                                    repo.addBookmark(
+                                        com.example.exploreo.data.Place(
+                                            name = item.title,
+                                            lon = null,
+                                            lat = null,
+                                            country = "South Africa",
+                                            city = item.city,
+                                            categories = item.tags
+                                        )
+                                    )
+                                    snackbarHostState.showSnackbar("Saved to bookmarks")
+                                }
+                            }
+                        ) {
+                            Text("Bookmark")
+                        }
+                    }
+                }
+            } ?: run {
+                if (!loading) {
+                    Text(
+                        text = "Insight not found",
+                        modifier = Modifier.padding(16.dp),
+                        style = MaterialTheme.typography.bodyLarge
+                    )
                 }
             }
         }
@@ -431,11 +1085,30 @@ fun PlannerScreen(onOpenSaved: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val apiKey = androidx.compose.ui.platform.LocalContext.current.getString(com.example.exploreo.R.string.geoapify_api_key)
     val snackbarHostState = remember { androidx.compose.material3.SnackbarHostState() }
+    val plannerViewModel: PlannerViewModel = viewModel()
+    val plannerState by plannerViewModel.uiState.collectAsState()
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().padding(16.dp)) {
         
         SnackbarHost(hostState = snackbarHostState)
+        BudgetSummaryCard(
+            total = plannerState.budgetTotal,
+            spent = plannerState.budgetSpent,
+            expenses = plannerState.expenses,
+            onSetTotal = plannerViewModel::setBudgetTotal,
+            onLogExpense = plannerViewModel::logExpense,
+            onReset = plannerViewModel::resetBudget,
+            onRemoveExpense = plannerViewModel::removeExpense
+        )
+        Spacer(Modifier.height(16.dp))
+        PackingChecklistCard(
+            items = plannerState.packingItems,
+            onToggle = plannerViewModel::togglePacking,
+            onAdd = plannerViewModel::addPackingItem,
+            onClearPacked = plannerViewModel::clearPacked
+        )
+        Spacer(Modifier.height(16.dp))
         Text("Trip Planner", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

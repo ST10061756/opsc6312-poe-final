@@ -2,11 +2,12 @@ package com.example.exploreo
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -17,10 +18,11 @@ import com.example.exploreo.screens.RegisterScreen
 import com.example.exploreo.screens.SettingsScreen
 import com.example.exploreo.ui.ExploreoTheme
 import com.google.firebase.auth.FirebaseAuth
-import kotlinx.coroutines.CoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.core.os.LocaleListCompat
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 // App-level routes I use for navigation across the app
 object Routes {
@@ -36,11 +38,19 @@ fun ExploreoApp() {
     val context = LocalContext.current
     val prefs = remember { PreferencesRepository(context) }
     val darkMode by prefs.darkMode.collectAsState(initial = true)
-    val language by prefs.language.collectAsState(initial = "English")
+    val language by prefs.language.collectAsState(initial = Locale.getDefault().language.lowercase(Locale.ROOT))
     val scope = rememberCoroutineScope()
     val mapType by prefs.mapType.collectAsState(initial = "Normal")
     val traffic by prefs.trafficEnabled.collectAsState(initial = true)
     val imageQuality by prefs.imageQuality.collectAsState(initial = "High")
+    LaunchedEffect(language) {
+        val locale = when (language.lowercase(Locale.ROOT)) {
+            "af" -> Locale("af")
+            "zu" -> Locale("zu")
+            else -> Locale.ENGLISH
+        }
+        AppCompatDelegate.setApplicationLocales(LocaleListCompat.create(locale))
+    }
     // Apply my Material theme, respecting the dark mode preference
     ExploreoTheme(useDarkTheme = darkMode) {
         val navController = rememberNavController()

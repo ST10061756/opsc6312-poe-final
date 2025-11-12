@@ -1,7 +1,9 @@
 package com.example.exploreo.data
 
+import com.example.exploreo.auth.PasswordPayload
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.tasks.await
 
 data class UserProfile(
@@ -33,6 +35,19 @@ data class Itinerary(
     val id: String = "",
     val uid: String = "",
     val items: List<ItineraryItem> = emptyList(),
+)
+
+data class PasswordMetadata(
+    val hash: String = "",
+    val salt: String = "",
+    val iterations: Int = 120_000,
+    val provider: String = "password",
+    val updatedAt: Long = 0L,
+)
+
+data class ProviderMetadata(
+    val provider: String = "",
+    val updatedAt: Long = 0L,
 )
 
 class FirestoreRepository(
@@ -105,6 +120,63 @@ class FirestoreRepository(
         // Fetch all itineraries for the signed-in user
         val snap = db.collection("users").document(u).collection("itineraries").get().await()
         return snap.documents.mapNotNull { it.toObject(Itinerary::class.java)?.copy(id = it.id) }
+    }
+
+    private fun securityDocument() =
+        uid().takeIf { it.isNotEmpty() }?.let { userId ->
+            db.collection("users").document(userId).collection("security").document("password")
+        }
+
+    private fun providerDocument() =
+        uid().takeIf { it.isNotEmpty() }?.let { userId ->
+            db.collection("users").document(userId).collection("security").document("provider")
+        }
+
+    suspend fun savePasswordMetadata(payload: PasswordPayload, provider: String) {
+        val doc = securityDocument() ?: return
+        val metadata = PasswordMetadata(
+            hash = payload.hash,
+            salt = payload.salt,
+            iterations = payload.iterations,
+            provider = provider,
+            updatedAt = System.currentTimeMillis()
+        )
+        doc.set(metadata).await()
+    }
+
+    suspend fun fetchPasswordMetadata(): PasswordPayload? {
+        val doc = securityDocument() ?: return null
+        val snapshot = doc.get().await()
+        val metadata = snapshot.toObject(PasswordMetadata::class.java) ?: return null
+        if (metadata.hash.isBlank() || metadata.salt.isBlank()) return null
+        return PasswordPayload(hash = metadata.hash, salt = metadata.salt, iterations = metadata.iterations)
+    }
+
+    suspend fun saveAuthProvider(provider: String) {
+        val doc = providerDocument() ?: return
+        val metadata = ProviderMetadata(provider = provider, updatedAt = System.currentTimeMillis())
+        doc.set(metadata).await()
+    }
+
+    suspend fun saveFcmToken(token: String) {
+        val user = auth.currentUser ?: return
+        val doc = db.collection("users").document(user.uid)
+        doc.set(
+            mapOf(
+                "fcmToken" to token,
+                "fcmUpdatedAt" to System.currentTimeMillis()
+            ),
+            SetOptions.merge()
+        ).await()
+        db.collection("users").document(user.uid)
+            .collection("security").document("notifications")
+            .set(
+                mapOf(
+                    "token" to token,
+                    "updatedAt" to System.currentTimeMillis()
+                ),
+                SetOptions.merge()
+            ).await()
     }
 }
 
